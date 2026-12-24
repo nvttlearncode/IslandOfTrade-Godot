@@ -1231,6 +1231,7 @@ func _sync_dock_slots() -> void:
 		if wave_docked:
 			_spawn_ship_for_slot(new_slot)
 			GameData.active_ships.append(new_slot["ship"])
+			AudioManager.play_horn()
 	_update_timer_pause_state()
 
 func _spawn_ship_for_slot(slot: Dictionary) -> void:
