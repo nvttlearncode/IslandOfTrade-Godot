@@ -41,6 +41,16 @@ func assign_production(item_id: String) -> bool:
 	turns_since_last_harvest = 0
 	return true
 
+func get_yield(dock_level: int, house_level: int) -> int:
+	if assigned_item == "":
+		return 0
+	return PRODUCTION_TABLE[assigned_item]["yield"] * dock_level * house_level
+
+func get_turns_until_harvest() -> int:
+	if assigned_item == "":
+		return -1
+	return PRODUCTION_TABLE[assigned_item]["cycle"] - turns_since_last_harvest
+
 ## Gọi mỗi lượt tàu. dock_level dùng để scale sản lượng (theo ví dụ: 3 bến x3 sản lượng lúa).
 ## Trả về số lượng thu hoạch được (0 nếu chưa đến chu kỳ).
 func process_turn(dock_level: int) -> int:
@@ -50,7 +60,7 @@ func process_turn(dock_level: int) -> int:
 	var info: Dictionary = PRODUCTION_TABLE[assigned_item]
 	if turns_since_last_harvest >= info["cycle"]:
 		turns_since_last_harvest = 0
-		return info["yield"] * dock_level * GameData.house_level
+		return get_yield(dock_level, GameData.house_level)
 	return 0
 
 func to_dict() -> Dictionary:

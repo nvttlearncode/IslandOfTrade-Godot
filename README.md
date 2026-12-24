@@ -18,14 +18,21 @@
 - `scripts/autoload/GameData.gd` — trạng thái toàn cục (autoload, truy cập từ mọi script).
 - `scripts/autoload/SaveManager.gd` — lưu/tải bằng JSON, kích hoạt qua nút Save thủ công.
 - `scripts/autoload/ForecastManager.gd` — quản lý dự báo hiện hành từng vùng, tự đổi câu khi tàu vùng đó rời bến.
+- `scripts/autoload/AudioManager.gd` — nhạc nền và hiệu ứng. Đặt file vào `assets/audio/` với tên `music`, `click`, `confirm`, `error`, `horn` (tàu cập bến), `unlock` (mở đất), đuôi `.ogg`, `.wav` hoặc `.mp3` để thay âm thanh tổng hợp.
+- `scripts/data/CaptainDialogue.gd` — lời thoại thuyền trưởng dựa trên hàng thật trên tàu, chỉ gợi ý nhóm hàng (thêm câu tùy ý).
+- `scripts/ui/ToastLayer.gd` — thông báo nổi, luôn nằm trên các bảng đang mở.
+- **Màn Đảo** (10 vùng đất), **màn Kho** và **màn Nâng cấp** (bến, kho, nhà, uy tín) mở từ thanh trên cùng.
 - `scenes/Main.tscn` + `scripts/ui/Main.gd` — **màn bến tàu hoàn chỉnh**: dock slots động theo level, đếm giờ, mở gian hàng mua/bán, bảng tin tức 6 vùng (nút "📜 Tin tức các vùng"), xử lý phạt 20% khi hủy ngang giao dịch mua, tính điểm uy tín khi tàu rời.
 
+## Chạy test
+```
+godot --headless --import
+godot --headless res://tests/TestRunner.tscn
+```
+Thoát với mã 0 khi mọi kiểm tra đạt. Dòng `ERROR: File save thiếu trường bắt buộc` là do test cố ý tải một file save hỏng.
+
 ## Việc cần làm tiếp
-1. Màn đảo (10 ô đất): giao diện mở khóa, chọn mặt hàng trồng trọt, hiển thị nhân công (nô lệ) đã gán.
-2. Màn kho + màn nâng cấp bến/kho/nhà.
-3. Lời thoại thuyền trưởng khi tàu đã ghé bến (gợi ý thêm ngoài tin tức bảng dự báo).
-4. Thông báo lỗi UI (không đủ tiền, kho đầy, hàng sắp hết hạn...).
-5. **Âm thanh & pixel art**: thêm AudioStreamPlayer cho nhạc nền/hiệu ứng, import sprite pixel art vào `assets/` (hiện toàn bộ UI dùng Label/Button/Panel mặc định của Godot).
-6. **Xuất APK**: Project → Export → thêm preset Android (cần cài Android SDK + export template, Godot có hướng dẫn riêng khi bạn bấm "Manage Export Templates").
+1. **Âm thanh thật**: thêm file vào `assets/audio/`, hiện game dùng âm thanh tổng hợp.
+2. **Xuất APK**: Project → Export → thêm preset Android (cần cài Android SDK + export template, Godot có hướng dẫn riêng khi bạn bấm "Manage Export Templates").
 
 File thiết kế đầy đủ nằm ở `GDD_Trading_Island.md` (được gửi kèm cùng project này) — dùng làm tài liệu tham chiếu khi code tiếp UI và các hệ thống còn thiếu.
