@@ -2,7 +2,8 @@ extends Node
 ## Chạy: godot --headless res://tests/TestRunner.tscn
 ## Mỗi hàm test_* chạy với một ván mới; thoát với mã 1 nếu có kiểm tra nào sai.
 
-const USERNAME := "test_runner_tmp"
+# Dài hơn 20 ký tự nên không thể trùng với tài khoản người chơi đăng ký.
+const USERNAME := "test_runner_khong_phai_nguoi_choi"
 
 var main: Control
 var failures := 0
