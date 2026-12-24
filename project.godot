@@ -24,7 +24,7 @@ ItemDatabase="*res://scripts/data/ItemDatabase.gd"
 RegionDatabase="*res://scripts/data/RegionDatabase.gd"
 ForecastDatabase="*res://scripts/data/ForecastDatabase.gd"
 ForecastManager="*res://scripts/autoload/ForecastManager.gd"
-SoundManager="*res://scripts/autoload/SoundManager.gd"
+AudioManager="*res://scripts/autoload/AudioManager.gd"
 
 [display]
 

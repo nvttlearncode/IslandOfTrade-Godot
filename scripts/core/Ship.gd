@@ -10,6 +10,7 @@ var is_slave_ship: bool = false
 var offers: Dictionary = {} # item_id -> { "price": int, "abnormal": bool, "stock": int }
 var dock_index: int = -1
 var arrival_turn: int = -1
+var captain_line: String = ""
 
 func _init(p_region_id: String, p_is_slave_ship: bool = false) -> void:
 	region_id = p_region_id

@@ -75,6 +75,10 @@ func process_turn_expiry(current_turn: int) -> Array:
 		lots.erase(item_id)
 	return expired_summary
 
+## Các mặt hàng còn đúng số lượt cho trước là hết hạn.
+func get_items_expiring_in(turns: int, current_turn: int) -> Array:
+	return lots.keys().filter(func(id): return lots[id].expiry_turn >= 0 and lots[id].expiry_turn - current_turn == turns)
+
 ## Chi phí nâng cấp kho lần tiếp theo, hoặc -1 nếu đã đạt tối đa.
 func get_next_upgrade_cost() -> int:
 	if capacity >= MAX_CAPACITY:

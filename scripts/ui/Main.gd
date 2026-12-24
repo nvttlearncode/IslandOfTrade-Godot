@@ -27,6 +27,13 @@ const LAND_ICON_PATHS := {
 	"empty": "res://assets/land/land_empty.png",
 	"growing": "res://assets/land/land_growing.png",
 }
+# Ảnh đất và nhà dính viền của ảnh bên cạnh, chỉ lấy phần có hình chính.
+const LAND_ART_REGION := Rect2(0, 255, 492, 520)
+const HOUSE_ART_REGIONS := {
+	"res://assets/buildings/house_tier1.png": Rect2(16, 380, 448, 436),
+	"res://assets/buildings/house_tier2.png": Rect2(0, 180, 530, 635),
+	"res://assets/buildings/house_tier3.png": Rect2(0, 62, 576, 758),
+}
 var _parchment_theme: Theme = null
 var _house_icons: Dictionary = {}
 var _land_icons: Dictionary = {}
@@ -67,6 +74,7 @@ var _login_username: LineEdit = null
 var _login_password: LineEdit = null
 var _login_confirm: LineEdit = null
 var _login_status: Label = null
+const EXPIRY_WARNING_TURNS := 2
 
 # Container gốc xếp dọc toàn bộ khu HUD phía trên (top bar, thông báo, nút tin tức,
 # khu bến tàu) — thay cho việc gán position tay từng khối một dễ đè lên nhau.
@@ -84,7 +92,7 @@ var _login_status: Label = null
 @onready var load_button: Button = Button.new()
 @onready var forecast_button: Button = Button.new()
 @onready var pause_button: Button = Button.new()
-@onready var message_label: Label = Label.new()
+@onready var toasts: ToastLayer = ToastLayer.new()
 @onready var dock_area: VBoxContainer = VBoxContainer.new()
 @onready var dock_scroll: ScrollContainer = ScrollContainer.new()
 @onready var warehouse_panel: Panel = Panel.new()
@@ -98,7 +106,7 @@ func _ready() -> void:
 	_load_icons()
 	_build_hud_container()
 	_build_top_bar()
-	_build_message_bar()
+	add_child(toasts)
 	_build_dock_area()
 	_build_forecast_panel()
 	_build_warehouse_panel()
@@ -107,7 +115,10 @@ func _ready() -> void:
 	_build_login_overlay()
 	_refresh_top_bar()
 	GameData.cent_changed.connect(func(_v): _refresh_top_bar())
-	GameData.turn_advanced.connect(func(_v): _refresh_top_bar())
+	GameData.turn_advanced.connect(func(turn):
+		_refresh_top_bar()
+		_warn_expiring_items(turn)
+	)
 	GameData.item_expired.connect(func(item_id, qty, refund): _show_message("%d %s đã hết hạn, hoàn %d" % [qty, ItemDatabase.get_item(item_id).display_name, int(round(refund))], Color.YELLOW))
 	GameData.production_harvested.connect(func(_item_id, _qty):
 		_refresh_top_bar()
@@ -193,9 +204,9 @@ func _load_icons() -> void:
 			_item_icons[item_id] = item_texture
 
 	for tier in HOUSE_ICON_PATHS.keys():
-		_house_icons[tier] = load(HOUSE_ICON_PATHS[tier]) as Texture2D
+		_house_icons[tier] = _crop_texture(HOUSE_ICON_PATHS[tier], HOUSE_ART_REGIONS[HOUSE_ICON_PATHS[tier]])
 	for state in LAND_ICON_PATHS.keys():
-		_land_icons[state] = load(LAND_ICON_PATHS[state]) as Texture2D
+		_land_icons[state] = _crop_texture(LAND_ICON_PATHS[state], LAND_ART_REGION)
 
 	var parchment_tex: Texture2D = load(PARCHMENT_PATH) as Texture2D
 	if parchment_tex != null:
@@ -223,6 +234,15 @@ func _load_icons() -> void:
 			_icons[key] = texture
 		else:
 			_icons[key] = null
+
+func _crop_texture(path: String, region: Rect2) -> Texture2D:
+	var texture := load(path) as Texture2D
+	if texture == null:
+		return null
+	var atlas := AtlasTexture.new()
+	atlas.atlas = texture
+	atlas.region = region
+	return atlas
 
 func _build_ui_theme() -> void:
 	_parchment_theme.set_color("font_color", "Label", PARCHMENT_TEXT)
@@ -287,7 +307,7 @@ func _build_top_bar() -> void:
 	warehouse_button.pressed.connect(func(): _show_panel("warehouse"))
 	top_bar.add_child(warehouse_button)
 
-	_setup_icon_button(hidden_lands_button, "Đất ẩn", "hidden_lands")
+	_setup_icon_button(hidden_lands_button, "Đảo", "hidden_lands")
 	hidden_lands_button.pressed.connect(func(): _show_panel("hidden_lands"))
 	top_bar.add_child(hidden_lands_button)
 
@@ -331,6 +351,26 @@ func _make_quantity_arrow(text: String) -> Button:
 	button.add_theme_stylebox_override("normal", compact_style)
 	return button
 
+func _make_art(texture: Texture2D, size: Vector2) -> TextureRect:
+	var art := TextureRect.new()
+	art.texture = texture
+	art.custom_minimum_size = size
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	return art
+
+func _make_text(text: String, font_size: int = 16) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", font_size)
+	return label
+
+func _make_action_button(text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.pressed.connect(action)
+	return button
+
 func _make_item_icon(item_id: String, size: Vector2 = Vector2(58, 58)) -> TextureRect:
 	var icon := TextureRect.new()
 	icon.texture = _item_icons.get(item_id, null)
@@ -353,13 +393,6 @@ func _toggle_trade_pause() -> void:
 	_update_timer_pause_state()
 	_show_message("Đã tạm nghỉ — thời gian tàu được giữ nguyên" if _trade_paused else "Đã tiếp tục chuyến giao thương", Color.YELLOW)
 	_refresh_top_bar()
-
-func _build_message_bar() -> void:
-	message_label.add_theme_font_size_override("font_size", 16)
-	message_label.add_theme_color_override("font_color", UI_TEXT)
-	message_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	message_label.text = ""
-	hud_container.add_child(message_label)
 
 func _build_login_overlay() -> void:
 	_login_overlay = Control.new()
@@ -521,8 +554,12 @@ func _enter_authenticated_game() -> void:
 	_login_overlay.visible = false
 	_trade_paused = false
 	GameData.reset_new_game()
-	if SaveManager.has_save():
-		SaveManager.load_game()
+	if not SaveManager.has_save():
+		ForecastManager.generate_all()
+	elif not SaveManager.load_game():
+		ForecastManager.generate_all()
+		_show_message("File save bị lỗi, bắt đầu ván mới", Color.RED)
+	_refresh_forecast_panel()
 	_spawn_all_docks()
 	_refresh_top_bar()
 	_update_timer_pause_state()
@@ -700,7 +737,7 @@ func _show_panel(panel_name: String) -> void:
 	_hide_all_side_panels()
 	_close_market()
 	_current_panel = panel_name
-	SoundManager.play_click()
+	AudioManager.play_click()
 	match panel_name:
 		"warehouse":
 			warehouse_panel.visible = true
@@ -732,28 +769,27 @@ func _update_timer_pause_state() -> void:
 			wait_timer.paused = should_pause
 
 func _show_message(text: String, color: Color = Color.WHITE) -> void:
-	message_label.text = text
-	message_label.add_theme_color_override("font_color", color)
 	if color == Color.RED:
-		SoundManager.play_error()
+		AudioManager.play_error()
 	elif color == Color.GREEN:
-		SoundManager.play_confirm()
+		AudioManager.play_confirm()
 	elif color == Color.YELLOW:
-		SoundManager.play_click()
-	var hide_timer := Timer.new()
-	hide_timer.one_shot = true
-	hide_timer.wait_time = 3.0
-	add_child(hide_timer)
-	hide_timer.timeout.connect(func():
-		message_label.text = ""
-		hide_timer.queue_free()
-	)
-	hide_timer.start()
+		AudioManager.play_click()
+	var shown_color := Color(1.0, 0.55, 0.45) if color == Color.RED else color
+	toasts.show_toast(text, shown_color, _make_flat_style(NAVY_LIGHT, shown_color, 2, 8))
+
+func _show_not_enough_cent(cost: int) -> void:
+	_show_message("Không đủ tiền: cần %d, còn thiếu %d cent" % [cost, cost - GameData.cent], Color.RED)
+
+func _warn_expiring_items(turn: int) -> void:
+	var names := GameData.warehouse.get_items_expiring_in(EXPIRY_WARNING_TURNS, turn).map(func(id): return ItemDatabase.get_item(id).display_name)
+	if not names.is_empty():
+		_show_message("Sắp hết hạn sau %d lượt: %s" % [EXPIRY_WARNING_TURNS, ", ".join(names)], Color.YELLOW)
 
 func _save_game() -> void:
 	if not _authenticated:
 		return
-	SoundManager.play_click()
+	AudioManager.play_click()
 	if SaveManager.save_game():
 		_show_message("Lưu game thành công", Color.GREEN)
 	else:
@@ -762,7 +798,7 @@ func _save_game() -> void:
 func _load_game() -> void:
 	if not _authenticated:
 		return
-	SoundManager.play_click()
+	AudioManager.play_click()
 	if SaveManager.load_game():
 		# Save không lưu timer/gian hàng đang dở; sau khi load, bắt đầu một wave mới
 		# theo dock level đã lưu để UI và GameData không bị lệch trạng thái.
@@ -778,23 +814,36 @@ func _load_game() -> void:
 		elif _current_panel == "upgrades":
 			_render_upgrades_panel()
 	else:
-		_show_message("Không có file save", Color.YELLOW)
+		_show_message("File save bị lỗi, không tải được" if SaveManager.has_save() else "Không có file save", Color.YELLOW)
 
 func _render_warehouse_panel() -> void:
 	var vbox := _prepare_panel_content(warehouse_panel)
 
-	if _warehouse_art != null:
-		var warehouse_art := TextureRect.new()
-		warehouse_art.texture = _warehouse_art
-		warehouse_art.custom_minimum_size = Vector2(260, 150)
-		warehouse_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		warehouse_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		vbox.add_child(warehouse_art)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 20)
+	vbox.add_child(top)
+	top.add_child(_make_art(_warehouse_art, Vector2(130, 110)))
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(info)
+	info.add_child(_make_text("Kho — %d / %d" % [GameData.warehouse.get_total_quantity(), GameData.warehouse.capacity], 22))
+	var space_bar := ProgressBar.new()
+	space_bar.max_value = GameData.warehouse.capacity
+	space_bar.value = GameData.warehouse.get_total_quantity()
+	space_bar.show_percentage = false
+	space_bar.custom_minimum_size = Vector2(0, 14)
+	info.add_child(space_bar)
+	var upgrade_cost := GameData.warehouse.get_next_upgrade_cost()
+	if upgrade_cost == -1:
+		top.add_child(_make_text("Kho đã tối đa"))
+	else:
+		var upgrade_btn := _make_action_button("Mở rộng +%d ô (%d cent)" % [Warehouse.SLOT_STEP, upgrade_cost], _upgrade_warehouse)
+		upgrade_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		top.add_child(upgrade_btn)
 
-	var header := Label.new()
-	header.text = "Kho — %d / %d" % [GameData.warehouse.get_total_quantity(), GameData.warehouse.capacity]
-	header.add_theme_font_size_override("font_size", 22)
-	vbox.add_child(header)
+	if GameData.warehouse.lots.is_empty():
+		vbox.add_child(_make_text("Kho đang trống. Mua hàng từ tàu hoặc trồng trọt trên đảo để có hàng."))
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -811,7 +860,7 @@ func _render_warehouse_panel() -> void:
 		row.add_theme_constant_override("separation", 12)
 		row.add_child(_make_item_icon(item_id, Vector2(52, 52)))
 		var name_label := Label.new()
-		name_label.text = "%s (%s)" % [item_def.display_name, item_id]
+		name_label.text = item_def.display_name
 		name_label.custom_minimum_size = Vector2(180, 0)
 		row.add_child(name_label)
 
@@ -826,9 +875,9 @@ func _render_warehouse_panel() -> void:
 		if lot.expiry_turn >= 0:
 			var remaining: int = max(0, lot.expiry_turn - GameData.current_turn)
 			var expiry_label := Label.new()
-			expiry_label.text = "Còn %d lượt hết hạn" % remaining
-			if remaining <= 2:
-				expiry_label.add_theme_color_override("font_color", Color.ORANGE)
+			expiry_label.text = "Hết hạn sau %d lượt" % remaining
+			if remaining <= EXPIRY_WARNING_TURNS:
+				expiry_label.add_theme_color_override("font_color", Color(0.75, 0.15, 0.05))
 			row.add_child(expiry_label)
 
 		list.add_child(row)
@@ -843,98 +892,75 @@ func _render_warehouse_panel() -> void:
 
 func _render_hidden_lands_panel() -> void:
 	var vbox := _prepare_panel_content(hidden_lands_panel)
+	var unlocked := GameData.hidden_lands.filter(func(l): return l.is_unlocked).size()
 
-	var header := Label.new()
-	header.text = "Đất ẩn"
-	header.add_theme_font_size_override("font_size", 22)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 28)
+	header.add_child(_make_text("Đảo — đã mở %d/%d vùng đất" % [unlocked, HiddenLand.TOTAL_LANDS], 22))
+	header.add_child(_make_text("Nô lệ trong kho: %d" % GameData.warehouse.get_quantity("slave")))
 	vbox.add_child(header)
-
-	var info_label := Label.new()
-	info_label.text = "Nô lệ có: %d" % GameData.warehouse.get_quantity("slave")
-	vbox.add_child(info_label)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vbox.add_child(scroll)
 
-	var list := GridContainer.new()
-	list.columns = 2
-	list.add_theme_constant_override("h_separation", 18)
-	list.add_theme_constant_override("v_separation", 18)
-	scroll.add_child(list)
-
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 10)
+	scroll.add_child(grid)
 	for land in GameData.hidden_lands:
-		var card := VBoxContainer.new()
-		# Hai thẻ trên cùng một hàng; ảnh đủ lớn để người chơi nhận diện vùng đất.
-		card.custom_minimum_size = Vector2(520, 560)
-		card.add_theme_constant_override("separation", 8)
+		grid.add_child(_build_land_card(land))
 
-		var land_state: String = "locked"
-		if land.is_unlocked:
-			land_state = "growing" if land.assigned_item != "" else "empty"
-		var land_icon := TextureRect.new()
-		land_icon.texture = _land_icons.get(land_state, null)
-		land_icon.custom_minimum_size = Vector2(500, 400)
-		land_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		land_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		land_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		card.add_child(land_icon)
-
-		var row := VBoxContainer.new()
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", 4)
-		var title := Label.new()
-		title.text = "Vùng đất %d" % (land.index + 1)
-		title.add_theme_font_size_override("font_size", 18)
-		row.add_child(title)
-
-		if land.is_unlocked:
-			var assigned_label := Label.new()
-			assigned_label.text = "Mặt hàng: %s" % (ItemDatabase.get_item(land.assigned_item).display_name if land.assigned_item != "" else "Chưa chọn")
-			row.add_child(assigned_label)
-
-			var assign_row := HBoxContainer.new()
-			assign_row.add_theme_constant_override("separation", 8)
-			var option := OptionButton.new()
-			for item_id in HiddenLand.PRODUCTION_TABLE.keys():
-				option.add_item(ItemDatabase.get_item(item_id).display_name, option.get_item_count())
-			assign_row.add_child(option)
-
-			var assign_btn := Button.new()
-			assign_btn.text = "Gán"
-			assign_btn.pressed.connect(func(_item_id: String = option.get_item_text(option.get_selected_id()), _land_index: int = land.index):
-				var selected_id := _item_id
-				for id in ItemDatabase.get_all_ids():
-					if ItemDatabase.get_item(id).display_name == selected_id:
-						selected_id = id
-						break
-				if land.assign_production(selected_id):
-						_show_message("Đã gán %s cho đất %d" % [selected_id, _land_index + 1], Color.GREEN)
-				else:
-					_show_message("Không chọn được mặt hàng", Color.RED)
-				_render_hidden_lands_panel()
-			)
-			assign_row.add_child(assign_btn)
-			row.add_child(assign_row)
-		else:
-			var unlock_label := Label.new()
-			unlock_label.text = "Khoá - giá mở: %d, cần nô lệ: %d" % [HiddenLand.get_unlock_cost(land.index), land.required_slave_count]
-			row.add_child(unlock_label)
-
-			var unlock_btn := Button.new()
-			unlock_btn.text = "Mở"
-			unlock_btn.pressed.connect(func(_land_index: int = land.index): _unlock_hidden_land(_land_index))
-			row.add_child(unlock_btn)
-		card.add_child(row)
-		list.add_child(card)
-
-	var close_btn := Button.new()
-	close_btn.text = "Đóng"
-	close_btn.pressed.connect(func():
+	vbox.add_child(_make_action_button("Đóng", func():
 		hidden_lands_panel.visible = false
 		_update_timer_pause_state()
-	)
-	vbox.add_child(close_btn)
+	))
+
+func _build_land_card(land: HiddenLand) -> Control:
+	var card := VBoxContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_constant_override("separation", 2)
+	var state := "locked"
+	if land.is_unlocked:
+		state = "growing" if land.assigned_item != "" else "empty"
+	card.add_child(_make_art(_land_icons.get(state, null), Vector2(150, 84)))
+	card.add_child(_make_text("Vùng đất %d" % (land.index + 1)))
+
+	if not land.is_unlocked:
+		card.add_child(_make_text("Giá mở: %d" % HiddenLand.get_unlock_cost(land.index), 13))
+		card.add_child(_make_text("Cần nô lệ: %d" % land.required_slave_count, 13))
+		card.add_child(_make_action_button("Mở khóa", _unlock_hidden_land.bind(land.index)))
+		return card
+
+	card.add_child(_make_text("Nhân công: %d" % land.required_slave_count, 13))
+	if land.assigned_item == "":
+		card.add_child(_make_text("Chưa sản xuất", 13))
+	else:
+		card.add_child(_make_text("+%d sau %d lượt" % [land.get_yield(GameData.dock.level, GameData.house_level), land.get_turns_until_harvest()], 13))
+	var option := OptionButton.new()
+	option.clip_text = true
+	option.add_item("Chọn hàng...")
+	for item_id in HiddenLand.PRODUCTION_TABLE:
+		option.add_item(ItemDatabase.get_item(item_id).display_name)
+		option.set_item_metadata(option.item_count - 1, item_id)
+		if item_id == land.assigned_item:
+			option.select(option.item_count - 1)
+	option.set_item_disabled(0, true)
+	option.item_selected.connect(func(i: int): _assign_land(land, option.get_item_metadata(i)))
+	card.add_child(option)
+	return card
+
+func _assign_land(land: HiddenLand, item_id: String) -> void:
+	if item_id == land.assigned_item:
+		return
+	if land.assign_production(item_id):
+		_show_message("Vùng đất %d bắt đầu sản xuất %s" % [land.index + 1, ItemDatabase.get_item(item_id).display_name], Color.GREEN)
+	else:
+		_show_message("Không sản xuất được mặt hàng này", Color.RED)
+	_render_hidden_lands_panel()
 
 func _unlock_hidden_land(land_index: int) -> void:
 	var land := GameData.hidden_lands[land_index]
@@ -943,171 +969,125 @@ func _unlock_hidden_land(land_index: int) -> void:
 	var cost := HiddenLand.get_unlock_cost(land_index)
 	var slave_qty := GameData.warehouse.get_quantity("slave")
 	if GameData.cent < cost:
-		_show_message("Không đủ tiền mở đất", Color.RED)
+		_show_not_enough_cent(cost)
 		return
 	if slave_qty < land.required_slave_count:
-		_show_message("Không đủ nô lệ để mở đất", Color.RED)
+		_show_message("Cần %d nô lệ để mở, trong kho có %d" % [land.required_slave_count, slave_qty], Color.RED)
 		return
 	GameData.spend_cent(cost)
 	GameData.warehouse.remove_item("slave", land.required_slave_count)
 	land.is_unlocked = true
-	_show_message("Mở đất %d thành công" % (land_index + 1), Color.GREEN)
+	AudioManager.play_unlock()
+	_refresh_top_bar()
+	if GameData.hidden_lands.all(func(l): return l.is_unlocked):
+		_show_message("Chúc mừng! Bạn đã khai phá toàn bộ hòn đảo", Color.WHITE)
+	else:
+		_show_message("Đã mở vùng đất %d" % (land_index + 1), Color.WHITE)
 	_render_hidden_lands_panel()
 
 func _render_upgrades_panel() -> void:
 	var vbox := _prepare_panel_content(upgrades_panel)
+	vbox.add_child(_make_text("Nâng cấp", 22))
 
-	var header := Label.new()
-	header.text = "Nâng cấp"
-	header.add_theme_font_size_override("font_size", 22)
-	vbox.add_child(header)
+	var cards := HBoxContainer.new()
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cards.add_theme_constant_override("separation", 24)
+	vbox.add_child(cards)
 
-	var dock_label := Label.new()
-	dock_label.text = "Bến tàu: cấp %d" % GameData.dock.level
-	vbox.add_child(dock_label)
+	var dock := GameData.dock
+	var dock_next := ""
+	if dock.get_next_dock_cost() != -1:
+		dock_next = "Cấp %d: %d tàu mỗi lượt, neo %d giây" % [dock.level + 1, dock.level + 1, int(DockManager.DOCK_TIMES[dock.level + 1])]
+	cards.add_child(_build_upgrade_card(_ship_texture, "Bến tàu — cấp %d" % dock.level,
+		"%d tàu mỗi lượt, neo %d giây" % [dock.get_ship_count_per_wave(), int(dock.get_dock_time())],
+		dock_next, dock.get_next_dock_cost(), _upgrade_dock))
 
-	var dock_cost := GameData.dock.get_next_dock_cost()
-	var dock_row := HBoxContainer.new()
-	dock_row.add_theme_constant_override("separation", 8)
-	var dock_cost_label := Label.new()
-	dock_cost_label.text = "Đã tối đa" if dock_cost == -1 else "Giá nâng cấp: %d" % dock_cost
-	dock_row.add_child(dock_cost_label)
-	if dock_cost != -1:
-		var dock_btn := Button.new()
-		dock_btn.text = "Nâng cấp"
-		dock_btn.pressed.connect(func(): _upgrade_dock())
-		dock_row.add_child(dock_btn)
-	vbox.add_child(dock_row)
-
-	var wh_label := Label.new()
-	wh_label.text = "Kho: %d/%d" % [GameData.warehouse.get_total_quantity(), GameData.warehouse.capacity]
-	vbox.add_child(wh_label)
-
-	var wh_cost := GameData.warehouse.get_next_upgrade_cost()
-	var wh_row := HBoxContainer.new()
-	wh_row.add_theme_constant_override("separation", 8)
-	var wh_cost_label := Label.new()
-	wh_cost_label.text = "Đã tối đa" if wh_cost == -1 else "Giá nâng cấp: %d" % wh_cost
-	wh_row.add_child(wh_cost_label)
-	if wh_cost != -1:
-		var wh_btn := Button.new()
-		wh_btn.text = "Nâng cấp kho"
-		wh_btn.pressed.connect(func(): _upgrade_warehouse())
-		wh_row.add_child(wh_btn)
-	vbox.add_child(wh_row)
-
-	var house_section := HBoxContainer.new()
-	house_section.add_theme_constant_override("separation", 12)
-	house_section.custom_minimum_size = Vector2(1000, 360)
-	vbox.add_child(house_section)
-
-	var house_tier: int = clampi(GameData.house_level, 1, 5)
-	var house_icon := TextureRect.new()
-	house_icon.texture = _house_icons.get(house_tier, null)
-	house_icon.custom_minimum_size = Vector2(500, 340)
-	house_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	house_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	house_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-
-	var house_info_col := VBoxContainer.new()
-	house_info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	house_info_col.add_theme_constant_override("separation", 4)
-	house_section.add_child(house_info_col)
-	# Thông tin nằm bên trái, ảnh nhà nằm trọn vùng phải của tờ giấy.
-	house_section.add_child(house_icon)
-
-	var house_label_info := Label.new()
-	house_label_info.text = "Nhà: cấp %d" % GameData.house_level
-	house_info_col.add_child(house_label_info)
+	var warehouse := GameData.warehouse
+	var warehouse_cost := warehouse.get_next_upgrade_cost()
+	cards.add_child(_build_upgrade_card(_warehouse_art, "Kho — %d ô" % warehouse.capacity,
+		"Đang dùng %d ô" % warehouse.get_total_quantity(),
+		"" if warehouse_cost == -1 else "Tiếp theo: %d ô" % min(warehouse.capacity + Warehouse.SLOT_STEP, Warehouse.MAX_CAPACITY),
+		warehouse_cost, _upgrade_warehouse))
 
 	var house_cost := GameData.get_house_upgrade_cost()
-	var house_row := HBoxContainer.new()
-	house_row.add_theme_constant_override("separation", 8)
-	var house_cost_label := Label.new()
-	house_cost_label.text = "Nhà đã tối đa" if house_cost == -1 else "Giá nâng cấp: %d" % house_cost
-	house_row.add_child(house_cost_label)
-	if house_cost != -1:
-		var house_btn := Button.new()
-		house_btn.text = "Nâng cấp nhà"
-		house_btn.pressed.connect(func(): _upgrade_house())
-		house_row.add_child(house_btn)
-	house_info_col.add_child(house_row)
-
-	# Đổi tên biến cục bộ để không trùng (shadow) với @onready var rep_label ở trên.
-	var upgrades_rep_label := Label.new()
-	upgrades_rep_label.text = "Uy tín: %d" % GameData.reputation.reputation
-	vbox.add_child(upgrades_rep_label)
+	cards.add_child(_build_upgrade_card(_house_icons.get(clampi(GameData.house_level, 1, 5), null), "Nhà — cấp %d" % GameData.house_level,
+		"Sản lượng đất nhân %d" % GameData.house_level,
+		"" if house_cost == -1 else "Cấp %d: sản lượng nhân %d" % [GameData.house_level + 1, GameData.house_level + 1],
+		house_cost, _upgrade_house))
 
 	var rep_row := HBoxContainer.new()
-	rep_row.add_theme_constant_override("separation", 8)
-	var rep_cost_label := Label.new()
+	rep_row.add_theme_constant_override("separation", 16)
+	rep_row.add_child(_make_text("Uy tín: %d/%d" % [GameData.reputation.reputation, ReputationManager.MAX_REP]))
 	if GameData.reputation.can_buy_back():
-		rep_cost_label.text = "Mua lại uy tín: %d" % ReputationManager.BUY_BACK_COST
-		var rep_btn := Button.new()
-		rep_btn.text = "Mua uy tín"
-		rep_btn.pressed.connect(func(): _buy_back_reputation())
-		rep_row.add_child(rep_btn)
+		rep_row.add_child(_make_action_button("Mua lại uy tín (%d cent)" % ReputationManager.BUY_BACK_COST, _buy_back_reputation))
 	else:
-		rep_cost_label.text = "Không thể mua lại" if GameData.reputation.reputation != 0 else "Mua lại uy tín: %d" % ReputationManager.BUY_BACK_COST
-	rep_row.add_child(rep_cost_label)
+		rep_row.add_child(_make_text("Chỉ mua lại được khi uy tín bằng 0"))
 	vbox.add_child(rep_row)
 
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vbox.add_child(spacer)
-
-	var close_btn := Button.new()
-	close_btn.text = "Đóng"
-	close_btn.pressed.connect(func():
+	vbox.add_child(_make_action_button("Đóng", func():
 		upgrades_panel.visible = false
 		_update_timer_pause_state()
-	)
-	vbox.add_child(close_btn)
+	))
+
+## next_effect và cost chỉ dùng khi còn nâng cấp được (cost khác -1).
+func _build_upgrade_card(texture: Texture2D, title: String, effect: String, next_effect: String, cost: int, action: Callable) -> Control:
+	var card := VBoxContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_constant_override("separation", 6)
+	card.add_child(_make_art(texture, Vector2(280, 210)))
+	card.add_child(_make_text(title, 20))
+	card.add_child(_make_text(effect))
+	if cost == -1:
+		card.add_child(_make_text("Đã đạt cấp tối đa"))
+	else:
+		card.add_child(_make_text(next_effect))
+		card.add_child(_make_action_button("Nâng cấp (%d cent)" % cost, action))
+	return card
 
 func _upgrade_dock() -> void:
 	var cost := GameData.dock.get_next_dock_cost()
 	if cost == -1:
-		_show_message("Bến tàu đã đạt cấp tối đa", Color.YELLOW)
 		return
-	if GameData.spend_cent(cost):
-		if GameData.dock.upgrade(cost):
-			_show_message("Nâng cấp bến tàu thành công", Color.GREEN)
-			_sync_dock_slots()
-		else:
-			_show_message("Nâng cấp thất bại", Color.RED)
-	else:
-		_show_message("Không đủ tiền", Color.RED)
+	if not GameData.spend_cent(cost):
+		_show_not_enough_cent(cost)
+		return
+	GameData.dock.upgrade(cost)
+	_sync_dock_slots()
+	_show_message("Bến tàu đã lên cấp %d" % GameData.dock.level, Color.GREEN)
 	_render_upgrades_panel()
 
 func _upgrade_warehouse() -> void:
 	var cost := GameData.warehouse.get_next_upgrade_cost()
 	if cost == -1:
-		_show_message("Kho đã đạt mức tối đa", Color.YELLOW)
 		return
-	if GameData.spend_cent(cost) and GameData.warehouse.upgrade(cost):
-		_show_message("Nâng cấp kho thành công", Color.GREEN)
+	if not GameData.spend_cent(cost):
+		_show_not_enough_cent(cost)
+		return
+	GameData.warehouse.upgrade(cost)
+	_refresh_top_bar()
+	_show_message("Kho đã mở rộng lên %d ô" % GameData.warehouse.capacity, Color.GREEN)
+	if warehouse_panel.visible:
+		_render_warehouse_panel()
 	else:
-		_show_message("Không đủ tiền hoặc kho đã tối đa", Color.RED)
-	_render_upgrades_panel()
+		_render_upgrades_panel()
 
 func _upgrade_house() -> void:
 	var cost := GameData.get_house_upgrade_cost()
 	if cost == -1:
-		_show_message("Nhà đã đạt cấp tối đa", Color.YELLOW)
 		return
-	if GameData.upgrade_house(GameData.cent):
-		GameData.spend_cent(cost)
-		_show_message("Nâng cấp nhà thành công", Color.GREEN)
-	else:
-		_show_message("Không đủ tiền hoặc nhà đã tối đa", Color.RED)
+	if not GameData.upgrade_house(GameData.cent):
+		_show_not_enough_cent(cost)
+		return
+	GameData.spend_cent(cost)
+	_show_message("Nhà đã lên cấp %d" % GameData.house_level, Color.GREEN)
 	_render_upgrades_panel()
 
 func _buy_back_reputation() -> void:
-	if GameData.reputation.buy_back(GameData.cent):
-		GameData.spend_cent(ReputationManager.BUY_BACK_COST)
-		_show_message("Mua lại uy tín thành công", Color.GREEN)
-	else:
-		_show_message("Không thể mua lại uy tín", Color.RED)
+	if not GameData.reputation.buy_back(GameData.cent):
+		_show_not_enough_cent(ReputationManager.BUY_BACK_COST)
+		return
+	GameData.spend_cent(ReputationManager.BUY_BACK_COST)
+	_show_message("Uy tín đã tăng lên 1", Color.GREEN)
 	_render_upgrades_panel()
 
 # ---------------------------------------------------------------------------
@@ -1140,7 +1120,7 @@ func _clear_runtime_timers() -> void:
 
 func _create_dock_slot(index: int) -> Dictionary:
 	var panel := Panel.new()
-	panel.custom_minimum_size = Vector2(760, 96)
+	panel.custom_minimum_size = Vector2(760, 112)
 	panel.add_theme_stylebox_override("panel", _make_flat_style(Color(0.07, 0.10, 0.13, 0.90), Color(0.55, 0.39, 0.20, 0.95), 2, 10))
 	dock_area.add_child(panel)
 
@@ -1180,6 +1160,11 @@ func _create_dock_slot(index: int) -> Dictionary:
 	region_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
 	info_box.add_child(region_label)
 
+	var captain_label := Label.new()
+	captain_label.add_theme_font_size_override("font_size", 14)
+	captain_label.add_theme_color_override("font_color", Color(0.95, 0.80, 0.48))
+	info_box.add_child(captain_label)
+
 	var progress := ProgressBar.new()
 	progress.min_value = 0
 	progress.max_value = 1
@@ -1213,6 +1198,7 @@ func _create_dock_slot(index: int) -> Dictionary:
 		"market_container": market_container,
 		"ship_icon": ship_icon,
 		"region_label": region_label,
+		"captain_label": captain_label,
 		"progress": progress,
 		"open_button": open_button,
 		"timer": timer,
@@ -1227,6 +1213,7 @@ func _create_dock_slot(index: int) -> Dictionary:
 func _spawn_ships_wave() -> void:
 	for slot in _dock_slots:
 		_spawn_ship_for_slot(slot)
+	AudioManager.play_horn()
 
 	GameData.active_ships.clear()
 	for slot in _dock_slots:
@@ -1236,11 +1223,16 @@ func _spawn_ships_wave() -> void:
 ## có tàu hoạt động sẵn) — gọi ngay sau khi GameData.dock.upgrade() thành công.
 func _sync_dock_slots() -> void:
 	var target_count: int = GameData.dock.get_ship_count_per_wave()
+	# Đang chờ đợt tàu mới thì để đợt đó lấp bến mới, tránh hai đợt chồng lên nhau.
+	var wave_docked: bool = _dock_slots.any(func(s): return s["ship"] != null)
 	while _dock_slots.size() < target_count:
 		var new_slot: Dictionary = _create_dock_slot(_dock_slots.size())
 		_dock_slots.append(new_slot)
-		_spawn_ship_for_slot(new_slot)
-		GameData.active_ships.append(new_slot["ship"])
+		if wave_docked:
+			_spawn_ship_for_slot(new_slot)
+			GameData.active_ships.append(new_slot["ship"])
+			AudioManager.play_horn()
+	_update_timer_pause_state()
 
 func _spawn_ship_for_slot(slot: Dictionary) -> void:
 	var region_ids: Array = RegionDatabase.get_all_ids()
@@ -1264,6 +1256,7 @@ func _spawn_ship_for_slot(slot: Dictionary) -> void:
 	ship.generate_offers(shortages, ForecastManager.get_global_shortages())
 	ship.dock_index = slot["index"]
 	ship.arrival_turn = GameData.current_turn
+	ship.captain_line = CaptainDialogue.line_for(ship)
 
 	slot["ship"] = ship
 	slot["had_transaction"] = false
@@ -1271,6 +1264,7 @@ func _spawn_ship_for_slot(slot: Dictionary) -> void:
 	var region_def = RegionDatabase.get_region(region_id)
 	var title: String = "Tàu buôn nô lệ" if is_slave_slot else region_def.display_name
 	slot["region_label"].text = title
+	slot["captain_label"].text = "Thuyền trưởng: “%s”" % ship.captain_line
 	slot["open_button"].disabled = false
 	if slot["ship_icon"].texture != null:
 		slot["ship_icon"].visible = true
@@ -1311,6 +1305,7 @@ func _on_dock_timer_timeout(index: int) -> void:
 	slot["ship"] = null
 	slot["open_button"].disabled = true
 	slot["region_label"].text = "Chỗ neo %d (chờ tàu...)" % (index + 1)
+	slot["captain_label"].text = ""
 	slot["progress"].value = 0
 	slot["ship_icon"].visible = false
 
@@ -1395,6 +1390,7 @@ func _render_market() -> void:
 	header.text = "Gian hàng — %s" % (region_def.display_name if region_def != null else _market_ship.region_id)
 	header.add_theme_font_size_override("font_size", 22)
 	vbox.add_child(header)
+	vbox.add_child(_make_text("Thuyền trưởng: “%s”" % _market_ship.captain_line))
 
 	# Gộp mua và bán vào cùng 1 màn: cột trái là hàng trên tàu (để mua),
 	# cột phải là hàng trong kho của bạn (để bán) — cùng chung giá tàu.
@@ -1596,6 +1592,7 @@ func _build_sell_row(item_id: String) -> Control:
 
 func _confirm_buy(item_id: String, qty: int, unit_price: int) -> void:
 	if qty <= 0:
+		_show_message("Hãy kéo thanh trượt để chọn số lượng", Color.YELLOW)
 		return
 	if _market_ship == null or _market_ship.get_stock(item_id) < qty:
 		_show_message("Tàu không còn đủ hàng", Color.RED)
@@ -1603,10 +1600,10 @@ func _confirm_buy(item_id: String, qty: int, unit_price: int) -> void:
 		return
 	var total_cost: int = qty * unit_price
 	if GameData.cent < total_cost:
-		_show_message("Không đủ tiền để mua", Color.RED)
+		_show_not_enough_cent(total_cost)
 		return
 	if not GameData.warehouse.can_add(qty):
-		_show_message("Kho không đủ chỗ", Color.RED)
+		_show_message("Kho không đủ chỗ: còn trống %d ô" % GameData.warehouse.get_free_space(), Color.RED)
 		return
 
 	GameData.spend_cent(total_cost)
@@ -1615,11 +1612,12 @@ func _confirm_buy(item_id: String, qty: int, unit_price: int) -> void:
 	_mark_transaction()
 	_pending_buy_qty = 0
 	_show_message("Mua %d %s thành công" % [qty, ItemDatabase.get_item(item_id).display_name], Color.GREEN)
-	SoundManager.play_confirm()
+	_refresh_top_bar()
 	_render_market()
 
 func _confirm_sell(item_id: String, qty: int, unit_price: int) -> void:
 	if qty <= 0:
+		_show_message("Hãy kéo thanh trượt để chọn số lượng", Color.YELLOW)
 		return
 	var item_def := ItemDatabase.get_item(item_id)
 	if item_def != null and not item_def.sellable:
@@ -1637,7 +1635,7 @@ func _confirm_sell(item_id: String, qty: int, unit_price: int) -> void:
 	GameData.add_cent(actual * price)
 	_mark_transaction()
 	_show_message("Bán %d %s thành công" % [actual, item_def.display_name], Color.GREEN)
-	SoundManager.play_confirm()
+	_refresh_top_bar()
 	_render_market()
 
 func _mark_transaction() -> void:

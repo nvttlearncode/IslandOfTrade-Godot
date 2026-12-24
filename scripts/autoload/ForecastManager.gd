@@ -7,6 +7,10 @@ var active_forecasts: Dictionary = {} # region_id -> ForecastTemplate
 var active_global_forecast = null
 
 func _ready() -> void:
+	generate_all()
+
+## Tạo tin mới cho mọi vùng và đồng bộ sang GameData (mở game, ván mới).
+func generate_all() -> void:
 	for region_id in RegionDatabase.get_all_ids():
 		_generate_new_forecast(region_id)
 	_generate_global_forecast()
