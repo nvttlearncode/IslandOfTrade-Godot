@@ -1,0 +1,7 @@
+﻿.godot/
+*.translation
+export_presets.cfg
+*.exe
+*.zip
+.DS_Store
+Thumbs.db
